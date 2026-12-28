@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
-import { users, rooms, bookings } from './db/schema';
+import { users, rooms, bookings, tickets } from './db/schema';
 
 type Bindings = {
   buku_kos_db: D1Database;
@@ -171,11 +171,30 @@ app.post('/users', async (c) => {
 
 // --- ENDPOINT BOOKINGS ---
 
-// Ambil semua bookings
+// Ambil semua bookings beserta data penghuni & kamar
 app.get('/bookings', async (c) => {
   const db = drizzle(c.env.buku_kos_db);
-  const allBookings = await db.select().from(bookings);
-  return c.json({ data: allBookings });
+  const rows = await db
+    .select({
+      id: bookings.id,
+      userId: bookings.userId,
+      roomId: bookings.roomId,
+      checkInDate: bookings.checkInDate,
+      durationMonths: bookings.durationMonths,
+      totalPrice: bookings.totalPrice,
+      status: bookings.status,
+      createdAt: bookings.createdAt,
+      userName: users.name,
+      userEmail: users.email,
+      roomNumber: rooms.roomNumber,
+      roomTitle: rooms.title,
+      monthlyPrice: rooms.monthlyPrice,
+    })
+    .from(bookings)
+    .innerJoin(users, eq(bookings.userId, users.id))
+    .innerJoin(rooms, eq(bookings.roomId, rooms.id));
+
+  return c.json({ data: rows });
 });
 
 // Buat booking baru + otomatis hitung totalPrice
@@ -261,6 +280,100 @@ app.patch('/bookings/:id', async (c) => {
   } else if (room && nextStatus === 'cancelled') {
     await db.update(rooms).set({ status: 'available' }).where(eq(rooms.id, room.id));
   }
+
+  return c.json({ data: updated });
+});
+
+// --- ENDPOINT TICKETS ---
+
+// Ambil semua tiket keluhan beserta info kamar & pelapor
+app.get('/tickets', async (c) => {
+  const db = drizzle(c.env.buku_kos_db);
+  const rows = await db
+    .select({
+      id: tickets.id,
+      userId: tickets.userId,
+      roomId: tickets.roomId,
+      title: tickets.title,
+      description: tickets.description,
+      status: tickets.status,
+      createdAt: tickets.createdAt,
+      userName: users.name,
+      roomNumber: rooms.roomNumber,
+      roomTitle: rooms.title,
+    })
+    .from(tickets)
+    .innerJoin(users, eq(tickets.userId, users.id))
+    .innerJoin(rooms, eq(tickets.roomId, rooms.id));
+
+  return c.json({ data: rows });
+});
+
+// Buat tiket keluhan baru (status awal otomatis 'Baru')
+app.post('/tickets', async (c) => {
+  const db = drizzle(c.env.buku_kos_db);
+  const body = await c.req.json<{
+    userId: string;
+    roomId: string;
+    title: string;
+    description: string;
+  }>();
+
+  if (!body.userId || !body.roomId || !body.title?.trim() || !body.description?.trim()) {
+    return c.json(
+      { error: 'userId, roomId, title, dan description wajib diisi' },
+      400
+    );
+  }
+
+  const [user] = await db.select().from(users).where(eq(users.id, body.userId));
+  if (!user) {
+    return c.json({ error: 'User tidak ditemukan' }, 404);
+  }
+
+  const [room] = await db.select().from(rooms).where(eq(rooms.id, body.roomId));
+  if (!room) {
+    return c.json({ error: 'Kamar tidak ditemukan' }, 404);
+  }
+
+  const newTicket = {
+    id: crypto.randomUUID(),
+    userId: body.userId,
+    roomId: body.roomId,
+    title: body.title.trim(),
+    description: body.description.trim(),
+    status: 'Baru',
+    createdAt: new Date(),
+  };
+
+  await db.insert(tickets).values(newTicket);
+  return c.json({ data: newTicket }, 201);
+});
+
+// Perbarui status tiket keluhan ('Baru' | 'Diproses' | 'Selesai')
+app.patch('/tickets/:id', async (c) => {
+  const db = drizzle(c.env.buku_kos_db);
+  const id = c.req.param('id');
+  const body = await c.req.json<{ status?: string }>();
+  const allowedStatuses = ['Baru', 'Diproses', 'Selesai'];
+
+  if (!body.status || !allowedStatuses.includes(body.status)) {
+    return c.json(
+      { error: "Status harus salah satu dari: 'Baru', 'Diproses', 'Selesai'" },
+      400
+    );
+  }
+
+  const [existing] = await db.select().from(tickets).where(eq(tickets.id, id));
+  if (!existing) {
+    return c.json({ error: 'Tiket tidak ditemukan' }, 404);
+  }
+
+  const [updated] = await db
+    .update(tickets)
+    .set({ status: body.status })
+    .where(eq(tickets.id, id))
+    .returning();
 
   return c.json({ data: updated });
 });

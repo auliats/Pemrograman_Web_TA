@@ -36,3 +36,18 @@ export const bookings = sqliteTable('bookings', {
   status: text('status').notNull().default('pending'), // 'pending' | 'confirmed' | 'cancelled'
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 });
+
+// 4. Tabel Tickets (tiket keluhan kerusakan kamar)
+export const tickets = sqliteTable('tickets', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  roomId: text('room_id')
+    .notNull()
+    .references(() => rooms.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  status: text('status').notNull().default('Baru'), // 'Baru' | 'Diproses' | 'Selesai'
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+});
